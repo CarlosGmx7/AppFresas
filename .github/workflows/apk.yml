@@ -1,0 +1,66 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [ 'claude/sweet-planck-5mttox', 'main' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Crear proyecto Android (Capacitor)
+        run: |
+          mkdir build && cd build
+          npm init -y >/dev/null
+          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/filesystem@6 @capacitor/share@6 esbuild@0.24.0
+          mkdir www
+          cp -r ../index.html ../firebase-config.js ../vendor ../icons ../manifest.webmanifest www/
+          printf "import {Filesystem} from '@capacitor/filesystem';\nimport {Share} from '@capacitor/share';\nwindow.CapPlugins={Filesystem,Share};\n" > cap-entry.js
+          npx esbuild cap-entry.js --bundle --format=iife --minify --outfile=www/cap.js
+          sed -i 's#<script src="firebase-config.js"></script>#<script src="cap.js"></script>\n<script src="firebase-config.js"></script>#' www/index.html
+          cat > capacitor.config.json <<'JSON'
+          {"appId":"com.fresasyummy.cuentas","appName":"Fresas Yummy","webDir":"www","android":{"backgroundColor":"#fff8f6"}}
+          JSON
+          npx cap add android
+          RES=android/app/src/main/res
+          rm -rf $RES/mipmap-anydpi-v26
+          cp -r ../android-res/mipmap-* $RES/
+          find $RES -name 'splash.png' -exec cp ../android-res/drawable/splash.png {} \;
+          printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <color name="colorPrimary">#F27B95</color>\n  <color name="colorPrimaryDark">#F27B95</color>\n  <color name="colorAccent">#F27B95</color>\n</resources>\n' > $RES/values/colors.xml
+          npx cap sync android
+
+      - name: Compilar
+        working-directory: build/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../FresasYummy.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FresasYummy-apk
+          path: FresasYummy.apk
+
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-ultima
+          name: Fresas Yummy (APK más reciente)
+          body: Descarga FresasYummy.apk e instálalo en tu Android.
+          files: FresasYummy.apk
+          make_latest: true

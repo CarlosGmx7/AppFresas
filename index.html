@@ -2,9 +2,14 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fresas Yummy · Cuentas</title>
-<meta name="claude:search" content="App de cuentas para un negocio de fresas con crema: pegas la lista de pedidos de cada tanda, marcas con un toque quién pagó o abonó, ves quién debe y cuánto, y consultas el estado financiero con utilidad y márgenes. Exporta a Excel. Parecida a un cuaderno de fiados o una libreta de cobros.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f27b95">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Fresas Yummy</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -92,6 +97,11 @@ dialog h3{font-size:22px;margin-bottom:12px}.dlg-b{display:flex;gap:8px;justify-
 .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,10px);background:var(--ink);color:var(--bg);padding:11px 20px;border-radius:99px;font-weight:800;z-index:9;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.2)}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 .warnbox{background:var(--warnbg);color:var(--warn);border-radius:14px;padding:10px 14px;margin-bottom:12px;font-weight:700}
+.top{padding-top:calc(20px + env(safe-area-inset-top))}
+.login{max-width:380px;margin:8vh auto 0;padding:0 16px}.login .card{padding:24px}.login h2{font-size:28px;margin-bottom:6px}
+.login form{display:grid;gap:12px;margin-top:14px}.linkbtn{background:none;border:0;color:var(--red2);font-weight:800;cursor:pointer;padding:8px;min-height:40px}
+.err{color:var(--red2);font-weight:700;font-size:14px;min-height:1em}
+body.out nav,body.out .kpis{display:none}
 @media(max-width:600px){
  .top{border-radius:0 0 24px 24px;padding-bottom:16px}.kpis{gap:6px}.kpi{padding:9px 10px;border-radius:14px}.kpi span{font-size:12px}
  nav{position:fixed;z-index:8;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));margin:0;width:auto;justify-content:space-between;background:var(--card);box-shadow:0 8px 30px rgba(120,40,60,.22);padding:6px}
@@ -122,8 +132,18 @@ dialog h3{font-size:22px;margin-bottom:12px}.dlg-b{display:flex;gap:8px;justify-
   </nav>
 </header>
 <main id="main"><p class="empty">Cargando tus cuentas…</p></main>
+<section class="login" id="login" hidden><div class="card">
+ <h2 id="lg-t">Entrar</h2><p class="note" id="lg-s">Entra con tu correo para ver tus cuentas en cualquier equipo.</p>
+ <form id="lg-f"><div><label for="lg-e">Correo</label><input id="lg-e" type="email" autocomplete="email" required></div>
+ <div><label for="lg-p">Contraseña</label><input id="lg-p" type="password" autocomplete="current-password" minlength="6" required></div>
+ <p class="err" id="lg-err"></p><button class="btn p" id="lg-b" type="submit">Entrar</button></form>
+ <div style="display:flex;justify-content:space-between;flex-wrap:wrap;margin-top:8px"><button class="linkbtn" id="lg-mode" type="button">Crear mi cuenta</button><button class="linkbtn" id="lg-reset" type="button">Olvidé mi contraseña</button></div>
+</div></section>
+<input type="file" id="fileimp" accept=".json,application/json" hidden>
 <dialog id="dlg"><form method="dialog" id="dlgf"></form></dialog>
 <div class="toast" id="toast"></div>
+<script src="firebase-config.js"></script>
+<script src="vendor/firebase.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s);
@@ -138,7 +158,7 @@ const hoy=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()
 const fFecha=f=>{if(!f)return '';const[y,m,d]=f.split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('es-CO',{day:'numeric',month:'short',year:'numeric'})};
 const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2200)};
 
-let db=null,dl=null,ready={productos:false,ventas:false,pedidos:false};
+let db=null,fs=null,auth=null,user=null,unsubs=[],ready={productos:false,ventas:false,pedidos:false};
 const S={productos:[],ventas:[],pedidos:[]};
 let filtro='todos',preview=null,busca='';
 
@@ -179,7 +199,7 @@ const deshacer=p=>setPagos(p,(p.pagos||[]).slice(0,-1),'Último pago deshecho');
 const vista=()=>{const h=location.hash.slice(1);if(h.startsWith('venta-'))return{v:'venta',id:h.slice(6)};return{v:['ventas','cobrar','finanzas','productos'].includes(h)?h:'ventas'}};
 function render(){const r=vista();document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===r.v||(r.v==='venta'&&a.dataset.v==='ventas')));
  const g=global();$('#k-deben').textContent=$$(g.falta);$('#k-cobrado').textContent=$$(g.cobrado);$('#k-neta').textContent=$$(g.neta);
- if(!ready.ventas||!ready.pedidos||!ready.productos){if(!db)$('#main').innerHTML='<p class="empty">Abre esta app en claude.ai con tu cuenta para ver y guardar tus cuentas.</p>';return}
+ if(!ready.ventas||!ready.pedidos||!ready.productos){return}
  const html=r.v==='venta'?vVenta(r.id):r.v==='cobrar'?vCobrar():r.v==='finanzas'?vFinanzas():r.v==='productos'?vProductos():vVentas();
  const a=document.activeElement,aid=a?.id,ss=a?.selectionStart;$('#main').innerHTML=html;
  if(aid){const n=document.getElementById(aid);if(n){n.focus();try{if(ss!=null)n.setSelectionRange(ss,ss)}catch(e){}}}}
@@ -191,7 +211,8 @@ function vVentas(){const vs=ventasOrd();
    <div class="meta">${esc(fFecha(v.fecha))}${v.fecha?' · ':''}${c.unid} fresas · ${$$(c.esperado)}</div>
    <div class="meter"><i style="width:${pc.toFixed(1)}%"></i></div>
    <div class="meta">${c.falta>0?`<span class="tag t-no">Deben ${$$(c.falta)} · ${c.deben} pedidos</span>`:'<span class="tag t-ok">Todo cobrado</span>'}</div></button>`}).join('')}</div>`
- :'<div class="card empty">Aún no hay ventas. Toca <b>+ Nueva venta</b> y pega tu lista.</div>'}`}
+ :`<div class="card empty"><h3 style="font-size:22px;margin-bottom:8px">¡Bienvenido! 🍓</h3><p>Aún no hay ventas. Si tienes un respaldo de tus cuentas, restáuralo; si no, empieza con los productos básicos.</p>
+ <div class="chips" style="justify-content:center"><button class="btn p" data-act="restaurar">⬆ Restaurar respaldo</button>${S.productos.length?'':'<button class="btn" data-act="basicos">Crear Clásica y Oreo</button>'}</div></div>`}`}
 
 function pegarBox(v){const ops=S.productos.filter(p=>p.activo!==false);
  return `<div class="card"><h3 style="font-size:20px;margin-bottom:8px">${v?'Agregar pedidos':'Pega la lista de pedidos'}</h3>
@@ -264,7 +285,10 @@ function vFinanzas(){const g=global();const vs=[...S.ventas].sort((a,b)=>(a.num|
 function vProductos(){const ps=[...S.productos].sort((a,b)=>a.nombre.localeCompare(b.nombre));
  return `<div class="bar"><h2>Productos</h2><button class="btn p" data-act="nuevoprod">+ Producto</button></div>
  <p class="note">Sabores, tamaños o presentaciones con su precio. El que tiene ★ se usa cuando en la lista no escribes sabor. Cambiar un precio no cambia los pedidos ya guardados.</p>
- ${ps.map(p=>`<div class="card"><div class="bar" style="margin:0"><h3 style="flex:1;font-size:20px">${p.def?'★ ':''}${esc(p.nombre)}${p.activo===false?' <span class="tag t-no">oculto</span>':''}</h3><b class="money" style="font:600 20px Fredoka,sans-serif">${$$(p.precio)}</b><button class="btn s" data-act="editprod" data-id="${esc(p.id)}">Editar</button></div></div>`).join('')||'<div class="card empty">Crea tu primer producto, por ejemplo “Clásica”.</div>'}`}
+ ${ps.map(p=>`<div class="card"><div class="bar" style="margin:0"><h3 style="flex:1;font-size:20px">${p.def?'★ ':''}${esc(p.nombre)}${p.activo===false?' <span class="tag t-no">oculto</span>':''}</h3><b class="money" style="font:600 20px Fredoka,sans-serif">${$$(p.precio)}</b><button class="btn s" data-act="editprod" data-id="${esc(p.id)}">Editar</button></div></div>`).join('')||'<div class="card empty">Crea tu primer producto, por ejemplo “Clásica”.</div>'}
+ <h2 style="font-size:24px;margin:26px 0 12px">Cuenta y respaldo</h2>
+ <div class="card"><p style="margin:0 0 4px"><b>${esc(user?.email||'')}</b></p><p class="note" style="margin:0 0 12px">Tus datos se guardan en tu cuenta y se sincronizan entre tus equipos. Descarga un respaldo de vez en cuando.</p>
+ <div class="chips"><button class="btn s" data-act="respaldo">⬇ Descargar respaldo</button><button class="btn s" data-act="restaurar">⬆ Restaurar respaldo</button><button class="btn s" data-act="salir">Cerrar sesión</button></div></div>`}
 
 /* ---------- diálogos ---------- */
 const dlg=$('#dlg'),dlgf=$('#dlgf');
@@ -274,7 +298,7 @@ dlgf.addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b){e
 
 /* ---------- Excel ---------- */
 let xlsxP=null;
-const cargarXLSX=()=>xlsxP||(xlsxP=new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';s.onload=()=>ok(window.XLSX);s.onerror=()=>{xlsxP=null;ko(new Error('xlsx'))};document.head.appendChild(s)}));
+const cargarXLSX=()=>xlsxP||(xlsxP=new Promise((ok,ko)=>{const s=document.createElement('script');s.src='vendor/xlsx.bundle.js';s.onload=()=>ok(window.XLSX);s.onerror=()=>{xlsxP=null;ko(new Error('xlsx'))};document.head.appendChild(s)}));
 function hojaVenta(X,v){const c=calc(v);const bd={top:{style:'thin'},bottom:{style:'thin'},left:{style:'thin'},right:{style:'thin'}};
  const st=(o={})=>({border:bd,alignment:{horizontal:'center',vertical:'center'},font:{name:'Aptos Narrow',sz:11},...o});const hd=st({font:{name:'Aptos Narrow',sz:11,bold:true},fill:{fgColor:{rgb:'FCE4E8'}}});
  const ws={};const put=(a,cell)=>{ws[a]=cell};const rows=[];
@@ -303,8 +327,12 @@ async function exportar(id){toast('Preparando Excel…');let X;try{X=await carga
  const wb=X.utils.book_new();const vs=id?[ventaById(id)]:[...S.ventas].sort((a,b)=>(a.num||0)-(b.num||0));if(!id)X.utils.book_append_sheet(wb,hojaResumen(X),'Estado financiero');
  const usados=new Set();for(const v of vs){let nm=String(v.titulo||'Venta '+v.num).replace(/[\\/?*\[\]:]/g,' ').slice(0,31);while(usados.has(nm))nm=nm.slice(0,28)+' '+usados.size;usados.add(nm);X.utils.book_append_sheet(wb,hojaVenta(X,v),nm)}
  const buf=X.write(wb,{bookType:'xlsx',type:'array'});const name=id?`Yummy ${vs[0].titulo||'Venta '+vs[0].num}.xlsx`:`Yummy ${hoy()}.xlsx`;
- if(!dl){toast('Descargas no disponibles aquí');return}
- try{await dl.save({filename:name,data:new Blob([buf])});toast('Excel listo')}catch(e){toast(e?.code==='declined'?'Descarga cancelada':'No se pudo descargar')}}
+ await guardarArchivo(name,new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))}
+const nativo=()=>!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
+async function guardarArchivo(name,blob){
+ if(nativo()){try{const P=window.CapPlugins||window.Capacitor.Plugins;const b64=await new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=ko;r.readAsDataURL(blob)});
+   const f=await P.Filesystem.writeFile({path:name,data:b64,directory:'CACHE'});await P.Share.share({title:name,url:f.uri,dialogTitle:'Guardar o enviar '+name});toast('Archivo listo')}catch(e){console.error(e);toast('No se pudo compartir el archivo')}return}
+ const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);toast('Descargado: '+name)}
 
 /* ---------- eventos ---------- */
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;
@@ -328,7 +356,17 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
    else if(a==='cobrartodo'){for(const q of d.ps)await pagarTodo(q)}
    else ask(`<h3>Abono de ${esc(d.nombre)}</h3><p class="note">Debe ${$$(d.debe)}. Se descuenta de los pedidos más antiguos primero.</p><label for="ab">¿Cuánto abonó?</label><input id="ab" name="m" type="number" min="1" max="${d.debe}" inputmode="numeric" required>`,
     async f=>{let m=+f.get('m')||0;const ps=[...d.ps].sort((x,y)=>((ventaById(x.venta)?.num||0)-(ventaById(y.venta)?.num||0))||(x.o||0)-(y.o||0));for(const q of ps){if(m<=0)break;const r=Math.min(m,resta(q));m-=r;await setPagos(q,[...(q.pagos||[]),{m:r,f:Date.now()}])}toast('Abono repartido')})}
- else if(a==='nuevoprod'||a==='editprod')editarProd(S.productos.find(x=>x.id===id))});
+ else if(a==='nuevoprod'||a==='editprod')editarProd(S.productos.find(x=>x.id===id));
+ else if(a==='respaldo'){const d={app:'fresas-yummy',version:1,fecha:hoy(),productos:S.productos,ventas:S.ventas,pedidos:S.pedidos};await guardarArchivo(`respaldo-fresas-yummy-${hoy()}.json`,new Blob([JSON.stringify(d)],{type:'application/json'}))}
+ else if(a==='restaurar')$('#fileimp').click();
+ else if(a==='basicos'){await w(()=>col('productos').doc('sclasica').set({id:'sclasica',nombre:'Clásica',precio:12000,def:true,activo:true}));await w(()=>col('productos').doc('soreo').set({id:'soreo',nombre:'Oreo',precio:12000,def:false,activo:true}),'Productos creados')}
+ else if(a==='salir')confirmar('¿Cerrar sesión en este equipo?',()=>FB.signOut(auth))});
+$('#fileimp').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let d;try{d=JSON.parse(await f.text())}catch(err){toast('Ese archivo no es un respaldo válido');return}
+ if(d?.app!=='fresas-yummy'||!Array.isArray(d.ventas)||!Array.isArray(d.pedidos)){toast('Ese archivo no es un respaldo de Fresas Yummy');return}
+ const n=d.ventas.length+d.pedidos.length+(d.productos||[]).length;
+ confirmar(`¿Restaurar ${d.ventas.length} ventas y ${d.pedidos.length} pedidos? Se suman a lo que ya tienes; si un registro ya existe, se reemplaza.`,async()=>{
+  try{const ops=[];for(const k of ['productos','ventas','pedidos'])for(const x of d[k]||[])if(x&&typeof x.id==='string'&&/^[\w.~:@+-]{1,100}$/.test(x.id))ops.push([k,x]);
+   for(let i=0;i<ops.length;i+=400){const b=FB.writeBatch(fs);for(const [k,x] of ops.slice(i,i+400))b.set(FB.doc(fs,'users',user.uid,k,x.id),x);await b.commit()}toast(`Restaurado: ${ops.length} registros`)}catch(err){console.error(err);toast('No se pudo restaurar')}},'Sí, restaurar')});
 document.addEventListener('input',e=>{const t=e.target;if(t.id==='busca'){busca=t.value;render()}
  else if(t.dataset.pv&&preview?.rows){const r=preview.rows[+t.dataset.i];const k=t.dataset.pv;if(k==='prod'){r.prod=t.value;r.precio=prodById(t.value)?.precio||r.precio;vista().v==='venta'?render():redrawNueva()}else r[k]=k==='cliente'?t.value:+t.value}
  else if(t.id==='lista'&&preview)preview.txt=t.value;else if(t.id==='lista')preview={txt:t.value,rows:null}});
@@ -349,7 +387,7 @@ function editarPedido(p){const ops=S.productos;const del=document.createElement(
 function editarVenta(v){if(!v)return;ask(`<h3>Editar venta</h3><div class="f2"><div><label for="v1">Nombre</label><input id="v1" name="titulo" value="${esc(v.titulo||'Venta '+v.num)}" required></div><div><label for="v2">Fecha</label><input id="v2" name="fecha" type="date" value="${esc(v.fecha||'')}"></div></div>
  <button class="btn s" data-del="1" style="margin-top:14px">🗑 Borrar venta completa</button>`,f=>w(()=>col('ventas').doc(v.id).update({titulo:String(f.get('titulo')).trim()||'Venta '+v.num,fecha:f.get('fecha')||''}),'Venta actualizada'));
  dlgf.querySelector('[data-del]')._fn=()=>confirmar(`¿Borrar ${v.titulo||'la venta'} y sus ${pedidosDe(v).length} pedidos? No se puede deshacer.`,async()=>{for(const p of pedidosDe(v))await w(()=>col('pedidos').doc(p.id).delete());await w(()=>col('ventas').doc(v.id).delete(),'Venta borrada');location.hash='ventas'})}
-function confirmar(t,fn){dlgf.innerHTML=`<h3>${esc(t)}</h3><div class="dlg-b"><button class="btn" value="x">No</button><button class="btn p" value="ok">Sí, borrar</button></div>`;dlg.onclose=()=>{if(dlg.returnValue==='ok')fn()};dlg.returnValue='';dlg.showModal()}
+function confirmar(t,fn,lbl){dlgf.innerHTML=`<h3>${esc(t)}</h3><div class="dlg-b"><button class="btn" value="x">No</button><button class="btn p" value="ok">${esc(lbl||(/borrar/i.test(t)?'Sí, borrar':'Sí'))}</button></div>`;dlg.onclose=()=>{if(dlg.returnValue==='ok')fn()};dlg.returnValue='';dlg.showModal()}
 function editarProd(p){const nuevo=!p;ask(`<h3>${nuevo?'Nuevo producto':'Editar producto'}</h3><div class="f2"><div><label for="q1">Nombre (sabor, tamaño…)</label><input id="q1" name="nombre" value="${esc(p?.nombre||'')}" required></div><div><label for="q2">Precio</label><input id="q2" name="precio" type="number" min="0" step="500" value="${p?.precio??(prodDef()?.precio||12000)}" required></div></div>
  <label class="chk" style="margin-top:12px"><input type="checkbox" name="def"${p?.def?' checked':''}> Usar cuando no escribo sabor ★</label><label class="chk" style="margin-top:8px"><input type="checkbox" name="activo"${p?.activo===false?'':' checked'}> Disponible</label>`,
  async f=>{const id=p?.id||uid('s');const d={id,nombre:cap(f.get('nombre')),precio:Math.max(0,+f.get('precio')||0),def:!!f.get('def'),activo:!!f.get('activo')};
@@ -357,15 +395,29 @@ function editarProd(p){const nuevo=!p;ask(`<h3>${nuevo?'Nuevo producto':'Editar 
 
 addEventListener('hashchange',()=>{preview=null;busca='';render();scrollTo(0,0)});
 
-/* ---------- conexión ---------- */
-(async()=>{const timer=setTimeout(()=>{$('#sync').textContent='⚠ Sin conexión todavía'},10000);
- try{db=await claude.use('db')}catch(e){db=null}
- try{dl=await claude.use('downloads')}catch(e){dl=null}
- if(!db){clearTimeout(timer);$('#sync').textContent='⚠ Sin base de datos';render();return}
- for(const n of ['productos','ventas','pedidos']){col(n).onSnapshot(s=>{S[n]=s.docs.map(d=>({...d.data(),id:d.id}));if(!s.metadata.fromCache){ready[n]=true}else if(s.size)ready[n]=true;
-   if(ready.productos&&ready.ventas&&ready.pedidos&&!s.metadata.fromCache){clearTimeout(timer);$('#sync').textContent='✓ Sincronizado'}
+/* ---------- conexión (Firebase) ---------- */
+function shim(uidv){const C=n=>FB.collection(fs,'users',uidv,n);return{collection:n=>({
+ doc:id=>{const r=FB.doc(fs,'users',uidv,n,id);return{set:d=>FB.setDoc(r,d),update:d=>FB.updateDoc(r,d),delete:()=>FB.deleteDoc(r)}},
+ onSnapshot:(next,err)=>FB.onSnapshot(C(n),{includeMetadataChanges:true},next,err)})}}
+function arrancar(){unsubs.forEach(u=>u());unsubs=[];ready={productos:false,ventas:false,pedidos:false};S.productos=[];S.ventas=[];S.pedidos=[];
+ const timer=setTimeout(()=>{$('#sync').textContent='⚠ Sin conexión: trabajando sin internet'},10000);$('#sync').textContent='Conectando…';
+ for(const n of ['productos','ventas','pedidos'])unsubs.push(col(n).onSnapshot(s=>{S[n]=s.docs.map(d=>({...d.data(),id:d.id}));if(!s.metadata.fromCache||s.size)ready[n]=true;
+   if(ready.productos&&ready.ventas&&ready.pedidos){if(!s.metadata.fromCache){clearTimeout(timer);$('#sync').textContent=s.metadata.hasPendingWrites?'↻ Guardando…':'✓ Sincronizado'}}
    if(document.activeElement?.closest?.('dialog'))return;if(vista().v==='ventas'&&$('#lista'))return;render()},
-  err=>{clearTimeout(timer);$('#sync').textContent='⚠ Error de conexión';console.error(err)})}})();
+  err=>{clearTimeout(timer);$('#sync').textContent='⚠ Error de conexión';console.error(err)}))}
+let modoCrear=false;
+function pantallaLogin(on){$('#login').hidden=!on;$('#main').hidden=on;document.body.classList.toggle('out',on);if(on){$('#sync').textContent='';$('#k-deben').textContent=$('#k-cobrado').textContent=$('#k-neta').textContent='—'}}
+const errMsg=c=>({'auth/invalid-credential':'Correo o contraseña incorrectos','auth/wrong-password':'Contraseña incorrecta','auth/user-not-found':'No hay cuenta con ese correo','auth/email-already-in-use':'Ese correo ya tiene cuenta: toca «Ya tengo cuenta»','auth/weak-password':'La contraseña debe tener al menos 6 caracteres','auth/invalid-email':'Ese correo no es válido','auth/network-request-failed':'Sin internet. Revisa tu conexión','auth/too-many-requests':'Demasiados intentos. Espera un momento'}[c]||'No se pudo entrar ('+c+')');
+$('#lg-mode').onclick=()=>{modoCrear=!modoCrear;$('#lg-t').textContent=modoCrear?'Crear cuenta':'Entrar';$('#lg-b').textContent=modoCrear?'Crear cuenta':'Entrar';$('#lg-mode').textContent=modoCrear?'Ya tengo cuenta':'Crear mi cuenta';$('#lg-p').autocomplete=modoCrear?'new-password':'current-password';$('#lg-err').textContent=''};
+$('#lg-reset').onclick=async()=>{const e=$('#lg-e').value.trim();if(!e){$('#lg-err').textContent='Escribe tu correo arriba y vuelve a tocar aquí';return}try{await FB.sendPasswordResetEmail(auth,e);$('#lg-err').textContent='Te enviamos un correo para cambiar la contraseña'}catch(x){$('#lg-err').textContent=errMsg(x.code)}};
+$('#lg-f').addEventListener('submit',async e=>{e.preventDefault();const b=$('#lg-b');b.disabled=true;$('#lg-err').textContent='';const em=$('#lg-e').value.trim(),pw=$('#lg-p').value;
+ try{modoCrear?await FB.createUserWithEmailAndPassword(auth,em,pw):await FB.signInWithEmailAndPassword(auth,em,pw)}catch(x){$('#lg-err').textContent=errMsg(x.code)}b.disabled=false});
+(()=>{const cfg=window.FIREBASE_CONFIG;if(!window.FB||!cfg||!cfg.apiKey||/PEGA/.test(cfg.apiKey)){$('#main').innerHTML='<p class="empty">Falta configurar Firebase (archivo firebase-config.js).</p>';$('#sync').textContent='⚠ Sin configurar';return}
+ const app=FB.initializeApp(cfg);
+ try{fs=FB.initializeFirestore(app,{localCache:FB.persistentLocalCache({tabManager:FB.persistentMultipleTabManager()})})}catch(e){fs=FB.initializeFirestore(app,{})}
+ try{auth=FB.initializeAuth(app,{persistence:[FB.indexedDBLocalPersistence,FB.browserLocalPersistence]})}catch(e){auth=FB.getAuth(app)}
+ FB.onAuthStateChanged(auth,u=>{user=u;if(u){db=shim(u.uid);pantallaLogin(false);arrancar();render()}else{unsubs.forEach(x=>x());unsubs=[];db=null;pantallaLogin(true)}})})();
+if('serviceWorker' in navigator&&!nativo()&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 render();
 }
 </script>
